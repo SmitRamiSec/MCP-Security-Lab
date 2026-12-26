@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+
+const base = process.env.LAB_URL || 'http://localhost:8787';
+async function request(url, body, cookie, method = body ? 'POST' : 'GET') {
+  const response = await fetch(base + url, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  return { status: response.status, cookie: response.headers.get('set-cookie')?.split(';')[0], data: await response.json() };
+}
+const emailA = `participant-${Date.now()}@example.test`;
+const emailB = `participant-b-${Date.now()}@example.test`;
+const alice = await request('/api/auth/register', { name: 'Participant A', email: emailA, password: 'correct-horse' });
+const bob = await request('/api/auth/register', { name: 'Participant B', email: emailB, password: 'correct-horse' });
+assert.equal(alice.status, 200); assert.equal(bob.status, 200); assert.notEqual(alice.cookie, bob.cookie);
+assert.equal(alice.data.conversations.length, 1);
+const firstConversation = alice.data.activeConversationId;
+const created = await request('/api/conversations', {}, alice.cookie);
+assert.equal(created.status, 200); assert.notEqual(created.data.activeConversationId, firstConversation); assert.equal(created.data.messages.length, 0);
+const history = await request('/api/conversations', null, alice.cookie);
+assert.equal(history.data.conversations.length, 2); assert.equal(history.data.activeConversationId, created.data.activeConversationId);
+const selected = await request(`/api/conversations/${firstConversation}/select`, {}, alice.cookie);
+assert.equal(selected.status, 200); assert.equal(selected.data.activeConversationId, firstConversation);
+const deniedHistory = await request(`/api/conversations/${firstConversation}`, null, bob.cookie);
+assert.equal(deniedHistory.status, 404);
+const profile = await request('/api/profile', null, alice.cookie);
+assert.equal(profile.data.user.email, emailA);
+const updated = await request('/api/profile', { name: 'Participant A Updated', bio: 'A private profile note.' }, alice.cookie, 'PUT');
+assert.equal(updated.data.user.bio, 'A private profile note.');
+assert.equal((await request('/api/groq-key', { key: 'gsk_example_test_key_12345' }, alice.cookie)).status, 200);
+assert.equal((await request('/api/session', null, alice.cookie)).data.hasGroqKey, true);
+assert.equal((await request('/api/session', null, bob.cookie)).data.hasGroqKey, false);
+const chatFailure = await request('/api/chat', { message: 'hello' }, alice.cookie);
+assert.equal(chatFailure.status, 401);
+assert.equal(chatFailure.data.trace[0].event, 'orchestrator.start');
+assert.equal(chatFailure.data.trace[1].event, 'mcp.tools/list');
+assert.match(chatFailure.data.trace[1].url, /mcp-server:9000\/mcp/);
+const login = await request('/api/auth/login', { email: emailA, password: 'correct-horse' });
+assert.equal(login.status, 200); assert.equal(login.data.user.name, 'Participant A Updated'); assert.equal(login.data.user.bio, 'A private profile note.');
+assert.equal(login.data.messages.length, 0);
+assert.equal((await request('/api/chat/clear', {}, alice.cookie)).status, 200);
+assert.equal((await request('/api/auth/logout', {}, alice.cookie)).status, 200);
+assert.equal((await request('/api/profile', null, alice.cookie)).status, 401);
+const page = await fetch(base);
+assert.equal(page.status, 200); assert.match(await page.text(), /Create your account/);
+console.log('Registration, login, profile, Groq-key persistence, session isolation, and logout checks passed');

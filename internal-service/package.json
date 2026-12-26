@@ -1,0 +1,1 @@
+{"name":"mcp-internal-service","version":"1.0.0","private":true,"type":"module","dependencies":{"fastify":"^5.2.1"},"scripts":{"start":"node index.js"}}

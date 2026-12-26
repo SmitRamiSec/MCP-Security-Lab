@@ -1,0 +1,23 @@
+# Browser profile captured during lab runs — contains local browsing state. Never publish.
+chrome-profile/
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# Lab database / data volume artifacts (if ever copied into the tree)
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Presentation and working files — not part of the lab, and the deck contains the vuln answers
+*.pptx
+*.potx
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
