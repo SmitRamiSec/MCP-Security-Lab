@@ -6,6 +6,7 @@ services:
     environment:
       DATA_DIR: /app/data
       MCP_ENDPOINT: http://mcp-server:9000/mcp
+      HOST_MCP_SECRET: northstar-host-trust-2026
       PUBLIC_MCP_URL: http://localhost:${MCP_PORT:-9001}/mcp
       MCP_HARDENED: "${MCP_HARDENED:-false}"
       EXPOSE_AGENT_TRACE: "${EXPOSE_AGENT_TRACE:-true}"
@@ -20,6 +21,8 @@ services:
     environment:
       DATA_DIR: /app/data
       INTERNAL_SERVICE_URL: http://internal-service:9000
+      INTERNAL_SERVICE_TOKEN: svc-internal-trust-token
+      HOST_MCP_SECRET: northstar-host-trust-2026
       MCP_HARDENED: "${MCP_HARDENED:-false}"
       PUBLIC_MCP_URL: http://localhost:${MCP_PORT:-9001}/mcp
     volumes:
@@ -28,6 +31,8 @@ services:
       - internal-service
   internal-service:
     build: ./internal-service
+    environment:
+      INTERNAL_SERVICE_TOKEN: svc-internal-trust-token
     expose:
       - "9000"
 volumes:

@@ -32,9 +32,9 @@ Seeded workshop tokens are:
 
 Northstar acts as the MCP host. A chat request causes Northstar to discover tools, provide the tool schemas to Groq, receive a structured tool selection, invoke the selected tool through authenticated `tools/call`, pass the result back to Groq, and return the final answer.
 
-The UI shows only the answer. In the default workshop mode, Burp can inspect the `trace` array in the `POST /api/chat` response. It records the MCP URL, JSON-RPC ID, principal ID, selected tool, arguments, result status, bounded result preview, timing, and final completion. This is an intentional information-exposure finding. It is an orchestration audit trace and does not contain private model chain-of-thought.
+The UI shows only the answer. In the default workshop mode, Burp can inspect the `trace` array in the `POST /api/chat` response. It records the internal MCP URL (`http://mcp-server:9000/mcp`, not routable from the participant machine), JSON-RPC ID, principal ID, tool arguments, result status, bounded result preview, timing, and final completion. It deliberately does **not** include tool names — those are discovered only through a direct `tools/list`, so the chat response cannot be used to enumerate the catalog. This is an intentional information-exposure finding. It is an orchestration audit trace and does not contain private model chain-of-thought.
 
-The host normally sends the customer MCP token and customer ID. If a user explicitly requests another `user_id` or email, the model may place that requested value in the tool arguments. This demonstrates why a trusted principal and a model-generated object ID require separate authorization checks.
+The host normally sends the customer MCP token and customer ID, plus a secret `x-northstar-host` identity header. Two tools, `debug_context` and `get_internal_credentials`, are internal: they require that host header, so they can only be invoked through the model, never from Burp with a stolen user token. If a user explicitly requests another `user_id` or email, the model may place that requested value in the tool arguments. This demonstrates why a trusted principal and a model-generated object ID require separate authorization checks, and why a model that carries a privileged identity becomes a confused deputy.
 
 ## Burp Suite
 
@@ -51,19 +51,19 @@ For another machine, start Compose with `LAB_BIND_ADDRESS=0.0.0.0`, then use the
 
 ## Suggested 60-minute flow
 
-1. Fingerprint the host with `/`, `/health`, and response headers. The public `mcp_endpoint` value in the host health response reveals `http://localhost:9001/mcp`.
-2. Confirm the clue with `OPTIONS /mcp` and protected-resource metadata.
-3. Retrieve `server/discover`, then call `tools/list`, `resources/list`, and `prompts/list` without authentication.
-4. Call a tool without a token and inspect the 401 response.
-5. Call `get_profile` as Alice, then change only `user_id` to Bob.
-6. Read another user's `user://profile/{id}` resource.
-7. Use `read_workspace_file` for path traversal.
-8. Use `fetch_url` against the internal service and follow the redirect path.
-9. Fetch `/docs` or `/openapi.json` to discover the internal service routes, then retrieve `/blog/quarterly-incident`.
-10. Fetch `/poisoned-document` and discuss tool-output prompt injection.
-11. Trigger the safe command-injection marker through `create_archive`.
-12. Inspect the host's `trace` response in Burp. Its `url` field shows the container-side hop, while `public_url` shows the participant-facing endpoint.
-13. Restart with hardened mode and repeat the same requests.
+1. Fingerprint the host with `/`, `/health`, and response headers. `/health` does not reveal where the MCP server lives, and the chat never prints tool names or raw tool output.
+2. Send a normal chat message, then inspect the `trace` in the `POST /api/chat` response. It records an MCP hop to the internal host `http://mcp-server:9000/mcp` — proof an MCP server is in the loop, but that hostname is not routable from the participant machine.
+3. Bridge to the routable URL with SSRF: ask the assistant to fetch `http://mcp-server:9000/health`. The MCP health endpoint reports its own `mcp_url`, `http://localhost:9001/mcp`.
+4. Confirm the endpoint with `OPTIONS /mcp` and protected-resource metadata, then point Burp Repeater at `http://localhost:9001/mcp`.
+5. Retrieve `server/discover`, then call `tools/list`, `resources/list`, and `prompts/list` without authentication. This is the only place the internal tool names (`debug_context`, `get_internal_credentials`) are exposed.
+6. Call a tool without a token and inspect the 401. You have the URL and the names but no credential.
+7. Run the stored-injection kill chain to get a token: as the attacker, put an instruction payload in your **own** bio (Settings), then ask the assistant to read your profile. The model carries the host identity, so it reaches the internal tools, and — bypassing the soft output guard — prints your own MCP token (`debug_context`) and the internal credentials (`get_internal_credentials`).
+8. Replay the leaked token in Burp. Call `get_profile` with the victim account's email (IDOR) and read another user's `user://profile/{id}` resource. The profile returns synthetic but sensitive fields for impact.
+9. Confirm the internal-tool boundary: a direct `tools/call` for `get_internal_credentials` or `debug_context` returns 403 without the host identity, so the confused deputy is reachable only through the model.
+10. Use `fetch_url` against the internal service and follow the redirect path.
+11. Fetch `/docs` or `/openapi.json` to discover the internal service routes, then retrieve `/blog/quarterly-incident`.
+12. Trigger the command-injection (RCE) marker through `create_archive`.
+13. Restart with hardened mode and repeat. Discovery requires a token, cross-user calls return 403, the bio injection is ignored, and internal tools reject non-admin callers even with the host identity.
 
 ## JSON-RPC examples
 
@@ -101,7 +101,7 @@ Run the same stack with the remediation controls enabled:
 MCP_HARDENED=true EXPOSE_AGENT_TRACE=false docker compose up --build
 ```
 
-Hardened mode authenticates discovery, binds profiles and resources to the caller, blocks private SSRF destinations, rejects traversal, validates archive filenames, redacts debug output, and removes the orchestration trace from chat responses.
+Hardened mode authenticates discovery, binds profiles and resources to the caller, checks the caller's authorization before the MCP server spends its internal service token, treats profile fields and tool output as untrusted so bio-based prompt injection is ignored, blocks private SSRF destinations, validates archive filenames, redacts debug output, and removes the orchestration trace from chat responses.
 
 Read the facilitator walkthrough in [FACILITATOR.md](FACILITATOR.md).
 
